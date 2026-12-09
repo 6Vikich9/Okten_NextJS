@@ -5,8 +5,8 @@ export default function CarCard({ car }: { car: Car })
     return (
         <li className="card">
             <h2>{car.brand}</h2>
-            <p className="muted">{car.year} рік</p>
-            <p className="price">{car.price.toLocaleString("uk-UA")} $</p>
+            <p className="muted">{car.year} year</p>
+            <p className="price">{car.price.toLocaleString("en-Eng")} $</p>
         </li>
     );
 }
