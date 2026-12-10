@@ -1,57 +1,85 @@
 "use client";
 
-import Form from "next/form";
-import { useActionState } from "react";
+import { useState, useTransition } from "react";
+import { useForm } from "react-hook-form";
+import { joiResolver } from "@hookform/resolvers/joi";
 import { createCarAction } from "@/server_actions/carActions";
-import { CAR_LIMITS, type CarFormState } from "@/types/car";
-
-const initialState: CarFormState = {};
+import { carSchema } from "@/schemas/car.schema";
+import { CAR_LIMITS, type CarCreate } from "@/types/car";
 
 export default function CarForm()
 {
-    const [state, formAction, pending] = useActionState(createCarAction, initialState);
+    const
+    {
+        register,
+        handleSubmit,
+        setError,
+        formState: { errors, isValid },
+    } = useForm<CarCreate>(
+    {
+        resolver: joiResolver(carSchema),
+        mode: "onTouched",
+    });
+
+    const [serverError, setServerError] = useState<string>();
+    const [pending, startTransition] = useTransition();
+
+    const onSubmit = (data: CarCreate) =>
+    {
+        setServerError(undefined);
+
+        startTransition(async () =>
+        {
+            const result = await createCarAction(data);
+
+            if (result?.errors)
+            {
+                for (const [field, message] of Object.entries(result.errors))
+                {
+                    setError(field as keyof CarCreate, { message });
+                }
+            }
+            if (result?.message)
+            {
+                setServerError(result.message);
+            }
+        });
+    };
 
     return (
-        <Form action={formAction} className="form">
+        <form onSubmit={handleSubmit(onSubmit)} className="form" noValidate>
             <label>
                 Brand
                 <input
-                    name="brand"
                     maxLength={CAR_LIMITS.brand.max}
-                    defaultValue={state.values?.brand}
+                    {...register("brand")}
                 />
-                {state.errors?.brand && <span className="error">{state.errors.brand}</span>}
+                {errors.brand && <span className="error">{errors.brand.message}</span>}
             </label>
 
             <label>
                 Price
                 <input
-                    name="price"
                     type="number"
-                    min={CAR_LIMITS.price.min}
-                    max={CAR_LIMITS.price.max}
-                    defaultValue={state.values?.price}
+                    {...register("price", { valueAsNumber: true })}
                 />
-                {state.errors?.price && <span className="error">{state.errors.price}</span>}
+                {errors.price && <span className="error">{errors.price.message}</span>}
             </label>
 
             <label>
                 Year
                 <input
-                    name="year"
                     type="number"
-                    min={CAR_LIMITS.year.min}
-                    max={CAR_LIMITS.year.max}
-                    defaultValue={state.values?.year}
+                    {...register("year", { valueAsNumber: true })}
                 />
-                {state.errors?.year && <span className="error">{state.errors.year}</span>}
+                {errors.year && <span className="error">{errors.year.message}</span>}
             </label>
 
-            {state.message && <p className="error">{state.message}</p>}
+            {serverError && <p className="error">{serverError}</p>}
 
-            <button type="submit" disabled={pending} className="btn">
+            <button type="submit" disabled={pending || !isValid} className="btn">
                 {pending ? "Saving..." : "Create"}
             </button>
-        </Form>
+        </form>
     );
 }
