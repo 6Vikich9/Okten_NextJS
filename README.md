@@ -16,21 +16,150 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Конспект по рендерингу
+# Підходи до рендерингу в Next.js (App Router)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Складено за документацією Next.js, а не за текстом лекції (його в мене не було). Звірте з конспектом лекції.
 
-## Learn More
+Для кожного підходу відповідаємо на три питання:
+**1. Де і коли рендериться?** **2. Коли генерується HTML?** **3. Що робить клієнт?**
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Загальна шпаргалка
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Підхід | Рендер (React) | Коли готовий HTML | Що робить браузер | Свіжість даних |
+|---|---|---|---|---|
+| **CSR** | у браузері | не готовий: сервер віддає порожню оболонку | качає JS, виконує, робить fetch, малює | завжди свіжі (на кожен візит) |
+| **SSR** | на сервері, на **кожен запит** | на кожен запит | показує HTML, качає JS, **гідрація** | завжди свіжі |
+| **SSG** | на сервері, **на етапі `next build`** | у момент збірки, лежить на CDN | показує готовий HTML, гідрація | застарілі до наступної збірки |
+| **ISR** | як SSG, але **перегенерація в фоні** | при збірці + оновлення за `revalidate` / за запитом | як SSG | свіжі з затримкою (stale-while-revalidate) |
+| **Streaming** | на сервері, частинами | оболонка одразу, решта дотікає | дописує частини в DOM, гідрація по шматках | свіжі |
+| **PPR / Cache Components** | статична оболонка при збірці + динамічні дірки на запит | оболонка заздалегідь, дірки стрімляться | як Streaming | оболонка статична, дірки свіжі |
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## 1. CSR (Client-Side Rendering)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+Браузер ──GET /──► Сервер
+        ◄── порожній <div id="root"> + <script> ──
+Браузер: качає JS → виконує React → fetch /api → малює UI
+```
+
+- **Рендер:** повністю в браузері.
+- **HTML:** сервер віддає майже порожній.
+- **У Next.js:** компонент з `"use client"` + `useEffect` / SWR / React Query, які тягнуть дані на клієнті.
+- **Плюси:** простий бекенд, багато інтерактивності.
+- **Мінуси:** довго до першого змісту (білий екран), гірше для SEO, дані видно лише після JS.
+
+## 2. SSR (Server-Side Rendering)
+
+```
+Браузер ──GET /cars──► Сервер: fetch API → рендер React → HTML
+        ◄── готовий HTML ──
+Браузер: показує HTML одразу → качає JS → ГІДРАЦІЯ (кнопки оживають)
+```
+
+- **Рендер:** на сервері, **на кожен запит**.
+- **HTML:** генерується в момент запиту.
+- **Клієнт:** лише гідрація (навішує обробники подій на готовий HTML).
+- **У Next.js:** сторінка стає динамічною, якщо використовує `cookies()`, `headers()`, `searchParams` або fetch без кешу (`cache: "no-store"`); раніше також `export const dynamic = "force-dynamic"`.
+- **Плюси:** свіжі дані, добре для SEO, швидкий перший зміст.
+- **Мінуси:** сервер працює на кожен запит, TTFB залежить від швидкості API.
+
+## 3. SSG (Static Site Generation)
+
+```
+npm run build:  fetch API → рендер React → .html + RSC payload (файли)
+Запит:          CDN віддає готовий файл миттєво
+Браузер:        показує HTML → гідрація
+```
+
+- **Рендер:** на сервері, але **один раз, під час `next build`**.
+- **HTML:** зберігається як файл, на запит нічого не рахується.
+- **У Next.js:** сторінка без динамічних API; для динамічних маршрутів (`/cars/[id]`) потрібна `generateStaticParams()`.
+- **Плюси:** найшвидше, найдешевше, CDN.
+- **Мінуси:** дані застарівають до наступної збірки.
+
+## 4. ISR (Incremental Static Regeneration)
+
+```
+Збірка: сторінка згенерована як у SSG
+Запит після закінчення revalidate:
+   користувач отримує СТАРУ версію (миттєво)
+   у фоні сервер перегенеровує сторінку
+Наступний запит: вже нова версія
+```
+
+- **Рендер:** SSG + повторна генерація на сервері без нової збірки.
+- **Керування:** час (`export const revalidate = 60` або `fetch(url, { next: { revalidate: 60 } })`) або вручну (`revalidatePath("/cars")`, `revalidateTag("cars")`).
+- **Клієнт:** нічого не знає про оновлення, просто отримує інший HTML.
+- **Плюси:** швидкість статики і відносна свіжість.
+- **Мінуси:** користувач може один раз побачити застаріле.
+
+## 5. Server Components і Client Components (як це поєднується)
+
+- **Server Component** (за замовчуванням): виконується лише на сервері (на збірці або на запит). До браузера їдуть не JS-код компонента, а результат: HTML + **RSC payload**. Може напряму ходити в API/БД.
+- **Client Component** (`"use client"`): спочатку теж рендериться на сервері в HTML (для швидкого першого показу), потім **гідрується** в браузері. Тут `useState`, `useEffect`, обробники подій, `useForm`.
+- Межа: серверний компонент може містити клієнтський, а не навпаки (клієнтський може лише отримувати серверні як `children`).
+
+## 6. Streaming і Suspense
+
+```
+Сервер одразу шле «оболонку» (шапка, <Suspense fallback>)
+        ... API відповідає ...
+Сервер дошлє у той самий потік готовий шматок (список)
+Браузер замінює fallback на реальний контент, гідрує цей шматок
+```
+
+- Користувач бачить сторінку одразу, повільні частини не блокують решту.
+- У Next.js: `<Suspense>` або файл `loading.tsx`.
+
+## 7. PPR / Cache Components (Next.js 16, `cacheComponents: true`)
+
+```
+Збірка:  статична оболонка (шапка, меню, заголовок) → зберігається
+Запит:   віддається оболонка, динамічні «дірки» (<Suspense>) стрімляться
+```
+
+- Поєднує переваги SSG (миттєва оболонка) і SSR (свіжі дані).
+- Все, що динамічне (uncached fetch, `cookies()`), має бути в `<Suspense>`, інакше помилка під час збірки/рендеру.
+- Кешування явно вмикається директивою `"use cache"`.
+
+---
+
+## Як це працює в нашому проєкті (ДЗ з машинами)
+
+`next.config.ts` має `cacheComponents: true`, отже діє схема **PPR / Streaming**.
+
+| Частина | Де виконується | Коли |
+|---|---|---|
+| `layout.tsx` (шапка, меню) | сервер | статична оболонка, готова заздалегідь |
+| `app/cars/page.tsx`: заголовок, кнопка «Add car» | сервер | статична оболонка |
+| `CarsList` (`getCars()` → fetch до API, `no-store`) | сервер | **на запит**, стрімиться замість `<Suspense fallback="Loading...">` |
+| `CarCard` | сервер | разом зі списком |
+| `app/cars/new/page.tsx` | сервер | оболонка сторінки |
+| `CarForm` (`"use client"`, `useForm`, Joi) | спочатку сервер (HTML), потім **браузер** | гідрація, далі валідація на клієнті |
+| `createCarAction` (`"use server"`) | сервер | при відправці форми: ще раз Joi → POST до API → `revalidatePath` → `redirect` |
+| `error.tsx` | клієнт | показується, якщо `getCars()` кинув помилку |
+
+### Шлях даних при створенні авто
+
+```
+Браузер: введення → Joi (joiResolver) перевіряє поля
+         ✗ помилка → показуємо під полем, нічого не відправляємо
+         ✓ ок → викликаємо server action createCarAction(data)
+Сервер:  Joi ще раз (клієнту не довіряємо) → POST /cars до bigbird.space
+         → revalidatePath("/cars") → redirect("/cars")
+Браузер: переходить на /cars, CarsList знову тягне свіжий список
+```
+
+> Server action тут лише транспорт до зовнішнього API; запису в базу він не робить (вимога ДЗ).
+
+## Як вибрати підхід
+
+- **Не змінюється або рідко:** SSG (+ ISR, якщо треба оновлювати).
+- **Залежить від користувача або запиту, дані завжди свіжі:** SSR / динамічний рендер у `<Suspense>`.
+- **Дуже інтерактивний шматок:** Client Component поверх серверного.
+- **Багато статики і трохи динаміки:** Cache Components (PPR).
